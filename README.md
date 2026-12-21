@@ -1,85 +1,39 @@
-# Tool-Use Coding Agent (Python RL Env + Rust Runner)
+# Execution Guided RL
 
-This project is a compact starter kit for a **tool-use coding agent**:
+A reinforcement learning environment for program repair. A policy can inspect source files, apply candidate patches, run tests, or stop. The reward combines test pass rate with the cost of tool calls and elapsed time.
 
-- **Python**: an RL-style environment where the agent can
-  - apply code edits (unified-diff patches)
-  - run unit tests and shell commands
-  - read files
-  - earn reward based on **test pass rate** with **efficiency penalties** (tool calls + time)
+## Environment
 
-- **Rust**: a CLI execution runner used to evaluate **untrusted** code in a **best-effort sandbox**
-  (timeouts + resource limits + path restrictions). For strong isolation, run the runner in a container.
+Each episode starts with a fresh copy of a task repository. The Python environment exposes one action per candidate diff plus three actions for reading a file, running pytest, and ending the episode. Candidate patches include distractors.
 
-## Quickstart
+A test action earns the fraction of tests that pass. Other actions receive no test credit. Each tool call incurs a fixed penalty, and elapsed time adds a separate cost. The [environment](python/tu_agent/env/tool_env.py) computes the reward after each step.
 
-### 1) Build the Rust runner
+## Baselines
 
-```bash
-cd rust/sandbox_runner
-cargo build --release
-```
+- [Random policy](python/tu_agent/agents/random_agent.py) samples actions without learning.
+- [Tabular Q-learning](python/tu_agent/agents/q_learning.py) updates action values from the observed reward and the maximum next-state value. Terminal transitions use the immediate reward alone.
 
-The binary will be at:
+## Run locally
 
-- `rust/sandbox_runner/target/release/sandbox_runner`
-
-### 2) Create a Python venv and install the package (editable)
+From the repository root, with Python, Rust, and Cargo installed:
 
 ```bash
-cd python
+(cd rust/sandbox_runner && cargo build --release)
 python -m venv .venv
 source .venv/bin/activate
-pip install -U pip
-pip install -e .
-```
-
-### 3) Run a demo episode (random agent)
-
-```bash
+python -m pip install -U pip
+python -m pip install -e ./python
 python -m tu_agent.scripts.run_episode --task bugfix_1 --agent random
-```
-
-### 4) Train the simple Q-learning baseline
-
-```bash
 python -m tu_agent.scripts.train_qlearn --task bugfix_1 --episodes 2000
 ```
 
-## Design
+## Execution
 
-### Environment
+The [Rust runner](rust/sandbox_runner) reads files, applies unified diffs, and runs commands with a wall-clock timeout. On Unix it also limits CPU time, address space, and open files. Path checks apply to file operations. Run untrusted code in a separate container or virtual machine because subprocesses can access resources outside the task directory.
 
-- Each task is a small repo under `tasks/<task_name>/` with:
-  - `src/` and `tests/`
-  - `patches.json` containing candidate unified diffs (including distractors)
-- The env copies the task into a temporary workspace and interacts with it via the Rust runner.
-- Reward is computed from:
-  - **pass rate** inferred from `pytest` output
-  - minus a penalty per tool call
-  - minus a penalty per second of runtime
+## Add a task
 
-### Rust Runner
-
-The runner is intentionally simple:
-
-- executes a command with:
-  - wall-time timeout
-  - rlimit CPU / address space / open files (on Unix)
-  - working directory restricted to a `--root` workspace
-- supports:
-  - `run` : arbitrary command
-  - `pytest` : convenience wrapper for `python -m pytest -q`
-  - `read-file` : safe file reads
-  - `apply-diff` : apply unified diff patches (with path validation)
-
-**Security note:** This is not a hardened sandbox. For real untrusted execution, run the runner inside a container (Docker) or a VM.
-
-## Repo layout
-
-- `python/tu_agent/` : environment, agents, scripts
-- `rust/sandbox_runner/` : Rust execution runner
-- `tasks/` : toy bug-fix tasks + tests + candidate patches
+Create a directory under [tasks](tasks) with source files in `src/`, tests in `tests/`, and candidate diffs in `patches.json`. Use [bugfix_1](tasks/bugfix_1) as a template.
 
 ## License
 
